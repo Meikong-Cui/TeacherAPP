@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:teacher_app/core/auth_store.dart';
 import 'package:teacher_app/core/constants.dart';
+import 'package:teacher_app/core/session_guard.dart';
 
 /// 统一后端异常（携带中文提示与可选 HTTP 状态码）。
 class ApiException implements Exception {
@@ -48,7 +49,11 @@ class ApiClient {
   }
 
   /// 解析后端响应：成功返回 data，失败抛 [ApiException]。
-  dynamic _unwrap(http.Response resp) {
+  ///
+  /// [path] 用来区分「会话过期」和「登录时密码错」：两者都是 401，
+  /// 但只有前者该触发自动登出，否则用户刚输错一次密码就被踢回登录页、
+  /// 还看不到错误原因。
+  dynamic _unwrap(http.Response resp, String path) {
     final String body = resp.body;
     dynamic decoded;
     try {
@@ -69,9 +74,21 @@ class ApiClient {
       }
       return decoded;
     }
+
+    // 401 = 登录态失效：清 token 并让 App 回登录页，而不是把错误码丢给用户
+    // 让他自己去「我的 → 退出登录」。
+    if (resp.statusCode == 401 && !path.startsWith('/api/auth/login')) {
+      SessionGuard.notifyExpired();
+    }
+
     String msg = '请求失败（${resp.statusCode}）';
     if (decoded is Map<String, dynamic>) {
       msg = (decoded['msg'] as String?) ?? msg;
+    }
+    if (resp.statusCode == 401) {
+      // 后端文案常常只是「未授权 / Unauthorized」，对老师毫无指导意义，
+      // 统一换成人能看懂的一句话。
+      msg = '登录已过期，请重新登录';
     }
     throw ApiException(msg, resp.statusCode);
   }
@@ -85,7 +102,7 @@ class ApiClient {
       uri = uri.replace(queryParameters: _stringifyParams(params));
     }
     final http.Response resp = await _run(() => _client.get(uri, headers: _headers()));
-    return _unwrap(resp);
+    return _unwrap(resp, path);
   }
 
   Future<dynamic> post(String path, [Object? body]) async {
@@ -95,7 +112,7 @@ class ApiClient {
           headers: _headers(),
           body: body == null ? null : jsonEncode(body),
         ));
-    return _unwrap(resp);
+    return _unwrap(resp, path);
   }
 
   Future<dynamic> put(String path, [Object? body]) async {
@@ -105,13 +122,13 @@ class ApiClient {
           headers: _headers(),
           body: body == null ? null : jsonEncode(body),
         ));
-    return _unwrap(resp);
+    return _unwrap(resp, path);
   }
 
   Future<dynamic> delete(String path) async {
     final Uri uri = Uri.parse('${AppConstants.apiBaseUrl}$path');
     final http.Response resp = await _run(() => _client.delete(uri, headers: _headers()));
-    return _unwrap(resp);
+    return _unwrap(resp, path);
   }
 
   /// 直接拉取二进制响应（用于 PDF 导出等不返回 JSON 的接口）。
@@ -122,6 +139,12 @@ class ApiClient {
         () => _client.get(uri, headers: _headers(json: false)));
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
       return resp.bodyBytes;
+    }
+    // 与普通请求保持一致：下载（导出 PDF 等）撞上 401 也说明会话失效，
+    // 不能只丢一句"下载失败"让用户猜。
+    if (resp.statusCode == 401) {
+      SessionGuard.notifyExpired();
+      throw const ApiException('登录已过期，请重新登录', 401);
     }
     String msg = '下载失败（${resp.statusCode}）';
     try {
@@ -172,6 +195,11 @@ class ApiClient {
       final dynamic data = decoded['data'];
       if (data is Map && data['url'] != null) return data['url'].toString();
       if (data is String) return data;
+    }
+    // 上传同理：401 说明 token 已失效，触发统一的「回登录页」而不是只报上传失败。
+    if (resp.statusCode == 401) {
+      SessionGuard.notifyExpired();
+      throw const ApiException('登录已过期，请重新登录', 401);
     }
     throw ApiException('图片上传失败（${resp.statusCode}）');
   }

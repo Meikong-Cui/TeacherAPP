@@ -23,6 +23,13 @@ dependencies:
   latlong2: ^0.10.1
   intl: ^0.19.0
   shared_preferences: ^2.2.2
+  # 登录凭据的安全存储（Android: EncryptedSharedPreferences / Keystore，
+  # iOS: Keychain）。**密码绝不明文进 SharedPreferences** —— Android 上那是
+  # /data/data/<pkg>/shared_prefs 下的明文 XML，root 或整机备份都能直接读。
+  # 只用它存「记住密码」勾选时的账号 + 密码；账号另有一份进 SharedPreferences
+  # 做无加密降级（读 Keychain 失败时至少能填上账号，见 CredentialStore）。
+  # 版本锁 9.x：10.x 要求 Android minSdk 23，本项目 minSdk = 21。
+  flutter_secure_storage: ^9.2.4
   image_picker: ^1.1.2
   pdf: ^3.10.7
   printing: ^5.12.0

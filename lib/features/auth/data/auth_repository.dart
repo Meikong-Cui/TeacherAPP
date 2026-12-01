@@ -42,6 +42,12 @@ class AuthRepository {
     );
   }
 
+  /// 退出登录：只清**登录态**（token + JWT 声明），**不动** CredentialStore。
+  ///
+  /// 这是有意的：老师退出后回到登录页，账号（以及勾选了「记住密码」时的密码）
+  /// 应当还在 —— 否则每次退出都要重输一遍，正是这次要修的问题。
+  /// 需要彻底抹掉凭据时（换设备、共用平板），另外显式调用
+  /// `CredentialStore.instance.clear()`。
   Future<void> logout() => AuthStore.instance.clear();
 
   /// 拉取当前登录用户的权威信息（GET /api/me），覆盖本地 demo 默认值（林嘉怡）。

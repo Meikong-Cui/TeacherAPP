@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:teacher_app/app/design_tokens.dart';
 import 'package:teacher_app/core/auth_store.dart';
 import 'package:teacher_app/core/constants.dart';
+import 'package:teacher_app/core/session_guard.dart';
 import 'package:teacher_app/features/auth/login_screen.dart';
 
 /// 登录页（毛玻璃重写版）行为锁定。
@@ -39,6 +41,31 @@ void main() {
     // 不要用 pumpAndSettle()：页内若出现 CircularProgressIndicator 会永久挂起
     // （见 app_boot_test.dart 的注释）。推有限帧足够完成首帧构建。
     await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  /// 等凭据回填落地。
+  ///
+  /// 回填是**真异步**：`SharedPreferences.getInstance()` 与 Keychain/Keystore 的
+  /// `read()` 都走平台通道，`tester.pump()` 只推进 fake clock + microtask，
+  /// 未必够它们完成。这里用 `runAsync` 切回真实事件循环跑一小段，再 pump 出帧。
+  Future<void> settleCredential(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    for (int i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+  }
+
+  /// 登录页不再预填演示账号 ⇒ 需要走网络/校验的用例必须先自己填。
+  Future<void> fillCredential(
+    WidgetTester tester, {
+    String user = 'li_lm',
+    String pwd = 'pwd123',
+  }) async {
+    await tester.enterText(find.byType(TextField).at(0), user);
+    await tester.enterText(find.byType(TextField).at(1), pwd);
+    await tester.pump();
   }
 
   /// 树里是否存在指定填充色的 DecoratedBox（用来确认玻璃底色/描边真的生效）。
@@ -247,7 +274,14 @@ void main() {
 
   group('登录失败兜底', () {
     testWidgets('后端不可达时显示错误提示并恢复按钮，不无限转圈', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
       await pumpLogin(tester);
+      await settleCredential(tester);
+
+      // ⚠️ 2026-12-01 起登录页不再预填演示账号（teacher/123456），
+      // 必须先自己填 —— 否则会被表单校验直接拦下、压根走不到网络层，
+      // 这条用例就变成了"测校验"而不是"测后端不可达的兜底"。
+      await fillCredential(tester);
 
       // 测试环境下 HTTP 一律被 flutter_test 拦成 400，因此这里必然走失败分支，
       // 正好用来验「失败有反馈、loading 会复位」这条防御式体验。
@@ -261,6 +295,74 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('登录'), findsOneWidget);
       expect(AuthStore.instance.isLoggedIn, isFalse);
+    });
+  });
+
+  /// 2026-12-01 反馈修复：退出登录后登录页只剩写死的演示账号 teacher，
+  /// 老师每次都要手动改成自己的工号。根因是 controller 初始化写成了
+  /// `kDebugMode ? 'teacher' : ''`。这里把「不再预填」和「回填上次账号」都钉死。
+  group('登录凭据记忆', () {
+    testWidgets('首次安装：两个输入框都为空，绝不预填 teacher / 123456', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await pumpLogin(tester);
+      await settleCredential(tester);
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(0)).controller?.text,
+        '',
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(1)).controller?.text,
+        '',
+      );
+      // 直接盯死那两行旧硬编码的产物。
+      expect(find.text('teacher'), findsNothing);
+      expect(find.text('123456'), findsNothing);
+    });
+
+    testWidgets('上次登录记住的账号会回填到账号框', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'teacher_app_login_last_username': 'li_lm',
+        'teacher_app_login_remember_password': false,
+      });
+      await pumpLogin(tester);
+      await settleCredential(tester);
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(0)).controller?.text,
+        'li_lm',
+      );
+      // 未勾选「记住密码」时密码框必须留空，让老师自己输。
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(1)).controller?.text,
+        '',
+      );
+    });
+
+    testWidgets('「记住密码」默认勾选，点一下可取消', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await pumpLogin(tester);
+      await settleCredential(tester);
+
+      expect(find.text('记住密码'), findsOneWidget);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+
+      await tester.tap(find.text('记住密码'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
+    });
+
+    testWidgets('会话过期被弹回时给出「登录已过期」提示（只提示一次）', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SessionGuard.expiredNotice = true;
+      addTearDown(SessionGuard.resetForTest);
+
+      await pumpLogin(tester);
+      await settleCredential(tester);
+
+      expect(find.text('登录已过期，请重新登录'), findsOneWidget);
+      // 一次性提示：消费掉之后不该再挂在下一次进入的登录页上。
+      expect(SessionGuard.expiredNotice, isFalse);
     });
   });
 }

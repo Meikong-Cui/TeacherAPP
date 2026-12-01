@@ -7,6 +7,8 @@ import 'package:teacher_app/app/design_tokens.dart';
 import 'package:teacher_app/core/api_client.dart';
 import 'package:teacher_app/core/auth_store.dart';
 import 'package:teacher_app/core/constants.dart';
+import 'package:teacher_app/core/credential_store.dart';
+import 'package:teacher_app/core/session_guard.dart';
 import 'package:teacher_app/data/providers.dart';
 import 'package:teacher_app/features/auth/data/auth_repository.dart';
 import 'package:teacher_app/shared/ui.dart';
@@ -34,13 +36,71 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-  final TextEditingController _userController =
-      TextEditingController(text: 'teacher');
-  final TextEditingController _pwdController =
-      TextEditingController(text: '123456');
+
+  // ⚠️ 这里**曾经**是 `kDebugMode ? 'teacher' : ''`：debug 包每次退出登录，
+  // 登录页都只剩演示账号 teacher，老师得手动改成自己的工号 —— 正是这次的反馈。
+  // 现在改为「输入框先留空，再由 CredentialStore 异步回填上次登录的账号」，
+  // 首次安装 / 从未登录过时依然是空的（release 包也不会带任何预置账号）。
+  final TextEditingController _userController = TextEditingController();
+  final TextEditingController _pwdController = TextEditingController();
   bool _loading = false;
   bool _obscure = true;
+
+  /// 「记住密码」勾选状态。默认勾选：教师端基本是个人设备，省一次输密码。
+  /// 用户在共用设备上可手动取消，取消时会**删掉**已存密码（见 CredentialStore.save）。
+  bool _rememberPassword = true;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSavedCredential();
+    _showExpiredNoticeIfAny();
+  }
+
+  /// 会话过期被自动弹回登录页时，给一句明确的原因 ——
+  /// 否则用户只会感到"莫名其妙被踢出来"，还是会去设置页翻退出按钮。
+  void _showExpiredNoticeIfAny() {
+    if (!SessionGuard.expiredNotice) return;
+    SessionGuard.consumeNotice();
+    // 首帧之后再说：initState 里 setState 会报 "setState() called during build"。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _error = '登录已过期，请重新登录');
+    });
+  }
+
+  @override
+  void dispose() {
+    _userController.dispose();
+    _pwdController.dispose();
+    super.dispose();
+  }
+
+  /// 回填上次登录记住的账号 / 密码。
+  ///
+  /// 两个必须遵守的约束：
+  /// 1. 只能异步做（要读 SharedPreferences，密码还要读 Keychain / Keystore），
+  ///    所以不能塞进 controller 的初始化表达式里。
+  /// 2. **只在输入框为空时回填** —— 用户手快已经敲了字，不能被异步结果顶掉。
+  Future<void> _restoreSavedCredential() async {
+    try {
+      final SavedCredential? cred = await CredentialStore.instance.load();
+      if (!mounted || cred == null) return;
+      setState(() {
+        if (_userController.text.isEmpty && cred.username.isNotEmpty) {
+          _userController.text = cred.username;
+        }
+        if (cred.rememberPassword &&
+            cred.hasPassword &&
+            _pwdController.text.isEmpty) {
+          _pwdController.text = cred.password!;
+        }
+        _rememberPassword = cred.rememberPassword;
+      });
+    } catch (_) {
+      // 凭据读取失败（安全存储不可用等）不该拦住登录：留空让用户自己输。
+    }
+  }
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
@@ -49,8 +109,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _error = null;
     });
     try {
-      await const AuthRepository()
-          .login(_userController.text.trim(), _pwdController.text);
+      final String user = _userController.text.trim();
+      final String pwd = _pwdController.text;
+      await const AuthRepository().login(user, pwd);
+
+      // 登录成功后才记住凭据 —— 输错密码时绝不能把错的密码存下来，
+      // 否则下次自动回填一个错误密码，用户会以为是"密码被改了"。
+      try {
+        await CredentialStore.instance.save(
+          username: user,
+          password: pwd,
+          rememberPassword: _rememberPassword,
+        );
+      } catch (_) {
+        // 凭据落盘失败不影响本次登录，只是下次要重输。
+      }
+
       if (!mounted) return;
       // 拉取后端真实用户信息（/api/me）覆盖本地 demo 默认（林嘉怡）。
       try {
@@ -86,6 +160,57 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void _onForgotPassword() {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('请联系园区管理员重置密码')),
+    );
+  }
+
+  /// 「记住密码」自绘勾选框。
+  ///
+  /// 不用 Material 的 [Checkbox]：它自带 48dp 点击热区与主题色，塞进这张
+  /// 毛玻璃卡片会把行高撑开、配色也不跟 skin 走。这里用 15dp 圆角方块 + 勾号，
+  /// 视觉上与左侧「忘记密码？」同字号、同基线。
+  Widget _buildRememberToggle(_GlassSkin skin) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _rememberPassword = !_rememberPassword),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              width: 15,
+              height: 15,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _rememberPassword ? AppPalette.brand : Colors.transparent,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color:
+                      _rememberPassword ? AppPalette.brand : skin.inputBorder,
+                  width: 1.2,
+                ),
+              ),
+              child: _rememberPassword
+                  ? const Icon(
+                      Icons.check_rounded,
+                      size: 11,
+                      color: Colors.white,
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 7),
+            Text(
+              '记住密码',
+              style: TextStyle(
+                fontFamilyFallback: AppFontFamily.sansCjk,
+                fontSize: 12,
+                color: skin.fgMute,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -326,23 +451,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 (v == null || v.isEmpty) ? '请输入密码' : null,
           ),
           const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: GestureDetector(
-              onTap: _onForgotPassword,
-              behavior: HitTestBehavior.opaque,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                child: Text(
-                  '忘记密码？',
-                  style: TextStyle(
-                    fontFamilyFallback: AppFontFamily.sansCjk,
-                    fontSize: 12,
-                    color: skin.fgMute,
+          Row(
+            children: <Widget>[
+              _buildRememberToggle(skin),
+              const Spacer(),
+              GestureDetector(
+                onTap: _onForgotPassword,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                  child: Text(
+                    '忘记密码？',
+                    style: TextStyle(
+                      fontFamilyFallback: AppFontFamily.sansCjk,
+                      fontSize: 12,
+                      color: skin.fgMute,
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ),
           if (_error != null) ...<Widget>[
             const SizedBox(height: 12),

@@ -4,6 +4,7 @@ import 'package:teacher_app/app/router.dart';
 import 'package:teacher_app/app/theme.dart';
 import 'package:teacher_app/core/auth_store.dart';
 import 'package:teacher_app/core/notification_service.dart';
+import 'package:teacher_app/core/session_guard.dart';
 import 'package:teacher_app/core/theme_mode_notifier.dart';
 import 'package:teacher_app/features/auth/data/auth_repository.dart';
 import 'package:teacher_app/features/notice/data/notice_repository.dart';
@@ -12,6 +13,22 @@ import 'package:teacher_app/data/providers.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AuthStore.instance.load();
+
+  // 登录态失效（任意非登录接口 401）的统一出口：清 token + 回登录页。
+  //
+  // 以前没有这一步：token 过期后各页面只会显示一行错误码，用户得自己摸到
+  // 「我的 → 退出登录」再重登。现在自动跳回去，且 CredentialStore 不受影响 ——
+  // 登录页上的账号（和记住的密码）已经填好，点一下就能进。
+  SessionGuard.onExpired = () async {
+    try {
+      await AuthStore.instance.clear();
+      appRouter.go('/login');
+    } catch (_) {
+      // 极端情况下路由尚未挂载（冷启动早期就 401）：此时 token 已清，
+      // router 的 redirect 会在下一次导航时把用户送回 /login。
+    }
+  };
+
   await NotificationService.init();
   NotificationService.setNoticeRepository(NoticeRepository());
   runApp(const ProviderScope(child: TeacherApp()));
