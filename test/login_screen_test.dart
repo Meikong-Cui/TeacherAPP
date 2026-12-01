@@ -103,7 +103,10 @@ void main() {
       await pumpLogin(tester);
       expect(find.text('教师端登录'), findsOneWidget);
       expect(find.text('康复管理系统 · 教师工作台'), findsOneWidget);
-      expect(find.text('工号 / 手机号'), findsOneWidget);
+      expect(find.text('用户名'), findsOneWidget);
+      // 旧文案「工号 / 手机号」承诺了后端并不支持的登录方式（只按 username 匹配），
+      // 钉死它不许回归。
+      expect(find.text('工号 / 手机号'), findsNothing);
       expect(find.text('密码'), findsOneWidget);
       expect(find.text('忘记密码？'), findsOneWidget);
       expect(find.text('登录'), findsOneWidget);
@@ -214,13 +217,13 @@ void main() {
       expect(find.byIcon(Icons.visibility_off_outlined), findsNothing);
     });
 
-    testWidgets('账号为空时拦截提交并提示', (tester) async {
+    testWidgets('用户名为空时拦截提交并提示', (tester) async {
       await pumpLogin(tester);
       await tester.enterText(find.byType(TextField).at(0), '');
       await tester.tap(find.text('登录'));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('请输入账号'), findsOneWidget);
+      expect(find.text('请输入用户名'), findsOneWidget);
       // 校验不通过就不该进 loading 态。
       expect(find.byType(CircularProgressIndicator), findsNothing);
     });
@@ -299,7 +302,7 @@ void main() {
   });
 
   /// 2026-12-01 反馈修复：退出登录后登录页只剩写死的演示账号 teacher，
-  /// 老师每次都要手动改成自己的工号。根因是 controller 初始化写成了
+  /// 老师每次都要手动改成自己的用户名。根因是 controller 初始化写成了
   /// `kDebugMode ? 'teacher' : ''`。这里把「不再预填」和「回填上次账号」都钉死。
   group('登录凭据记忆', () {
     testWidgets('首次安装：两个输入框都为空，绝不预填 teacher / 123456', (tester) async {

@@ -11,7 +11,7 @@ class SavedCredential {
     this.rememberPassword = false,
   });
 
-  /// 工号 / 手机号。
+  /// 用户名（后端 `sys_user.username`，OA 网页登录页同此叫法）。
   final String username;
 
   /// 密码。仅在用户勾选「记住密码」且安全存储可读时才有值。

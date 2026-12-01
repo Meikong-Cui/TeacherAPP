@@ -38,7 +38,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
   // ⚠️ 这里**曾经**是 `kDebugMode ? 'teacher' : ''`：debug 包每次退出登录，
-  // 登录页都只剩演示账号 teacher，老师得手动改成自己的工号 —— 正是这次的反馈。
+  // 登录页都只剩演示账号 teacher，老师得手动改成自己的用户名 —— 正是这次的反馈。
   // 现在改为「输入框先留空，再由 CredentialStore 异步回填上次登录的账号」，
   // 首次安装 / 从未登录过时依然是空的（release 包也不会带任何预置账号）。
   final TextEditingController _userController = TextEditingController();
@@ -432,12 +432,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ),
           const SizedBox(height: 22),
           _GlassField(
-            label: '工号 / 手机号',
+            // 只写「用户名」：后端 `UserDetailsServiceImpl` 只按 `sys_user.username`
+            // 精确匹配，`phone` 字段既未参与登录查询、也没有唯一索引 ——
+            // 原文案「工号 / 手机号」是在承诺一个不存在的登录方式（初始提交 99497e9 遗留）。
+            // 用词与 OA 网页登录页（placeholder「用户名」）保持一致，三端同一个叫法。
+            label: '用户名',
             controller: _userController,
             icon: Icons.person_outline_rounded,
             skin: skin,
             validator: (String? v) =>
-                (v == null || v.isEmpty) ? '请输入账号' : null,
+                (v == null || v.isEmpty) ? '请输入用户名' : null,
           ),
           const SizedBox(height: 14),
           _GlassField(

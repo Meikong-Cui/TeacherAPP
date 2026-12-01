@@ -8,7 +8,7 @@ import 'package:teacher_app/core/credential_store.dart';
 /// 存储若把密码漏到明文层、或在 Keychain/Keystore 不可用时抛异常，
 /// 上层做得再漂亮也没用。所以这里的断言盯三件事：
 ///
-/// 1. 账号一定能记住（这是用户最痛的点：每次都要把 teacher 改成自己的工号）。
+/// 1. 账号一定能记住（这是用户最痛的点：每次都要把 teacher 改成自己的用户名）。
 /// 2. **密码绝不出现在 SharedPreferences 明文层**（Android 上是
 ///    /data/data/<pkg>/shared_prefs/*.xml，root 或整机备份可直接读）。
 /// 3. 安全存储不可用时**降级而不是崩溃**（换机恢复备份后 Keystore 密钥失效
