@@ -69,7 +69,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           child: CustomScrollView(
             slivers: <Widget>[
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+                // top 原为 0：SafeArea 只保证不被状态栏遮住，视觉上问候卡会
+                // 紧贴状态栏文字，显得局促（2026-12-01 真机截图反馈）。
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                 sliver: SliverToBoxAdapter(child: _GreetingHeader(user: user)),
               ),
               SliverPadding(
@@ -157,7 +159,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       AppSectionTitle('快捷入口'),
-                      const _ShortcutGrid(),
+                      const ShortcutGrid(),
                     ],
                   ),
                 ),
@@ -261,6 +263,12 @@ class _HomeChildCard extends StatelessWidget {
     final Color tone = isAutism ? AppPalette.purple : AppPalette.success;
     final Gradient gradient =
         isAutism ? AppGradients.purple : AppGradients.tealLight;
+    // 档案号 / 校区可能为空（老数据未补录）。直接拼字符串会渲染成孤零零的
+    // 「 · 」—— 真机截图里那行就只剩一个点，看着像 bug。只在有值时拼接。
+    final String meta = <String>[
+      if (archive.archiveNo.isNotEmpty) archive.archiveNo,
+      if (archive.campusName.isNotEmpty) archive.campusName,
+    ].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(top: AppSpacing.xs),
       child: SoftCard(
@@ -294,16 +302,18 @@ class _HomeChildCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${archive.archiveNo} · ${archive.campusName}',
-                    style: const TextStyle(
-                      fontSize: AppFontSize.small,
-                      color: AppPalette.inkMute,
+                  if (meta.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Text(
+                      meta,
+                      style: const TextStyle(
+                        fontSize: AppFontSize.small,
+                        color: AppPalette.inkMute,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -487,8 +497,14 @@ class _PlanTile extends StatelessWidget {
 
 // ───────────── 快捷入口 ─────────────
 
-class _ShortcutGrid extends StatelessWidget {
-  const _ShortcutGrid();
+/// 快捷入口四宫格。
+///
+/// 做成公开组件是为了让它**可单测**：卡片高度是这页最容易出问题的地方 ——
+/// 2026-12-01 真机反馈「文字挤」就是 childAspectRatio 算出的高度装不下
+/// 「图标 + 标题 + 副标题 + padding」。测试见 test/home_screen_layout_test.dart，
+/// 在 360 / 393 两种屏宽下断言不溢出。
+class ShortcutGrid extends StatelessWidget {
+  const ShortcutGrid({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -530,7 +546,12 @@ class _ShortcutGrid extends StatelessWidget {
         crossAxisCount: 2,
         crossAxisSpacing: 12,
         mainAxisSpacing: 12,
-        childAspectRatio: 1.7,
+        // 用固定高度而不是 childAspectRatio：比例值会随屏宽变化，
+        // 在 393dp 宽的机器上算出来只有约 103dp —— 装不下
+        // 「44 图标 + 标题 + 副标题 + 上下 padding(28)」≈ 109dp，
+        // 于是 spaceBetween 把三段挤成一坨、副标题贴到卡片底边（真机截图反馈）。
+        // mainAxisExtent 与屏宽无关，窄屏宽屏都是同一个观感。
+        mainAxisExtent: 116,
       ),
       itemCount: entries.length,
       itemBuilder: (BuildContext ctx, int i) {
@@ -574,12 +595,13 @@ class _ShortcutCard extends StatelessWidget {
         }
         context.push(entry.route);
       },
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          AccentSquare(icon: entry.icon, gradient: entry.gradient),
+          // 44 → 40：卡片高度只有一百出头，图标每省 4dp 都是留给文字的行距。
+          AccentSquare(icon: entry.icon, gradient: entry.gradient, size: 40),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -591,7 +613,7 @@ class _ShortcutCard extends StatelessWidget {
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 2),
+              const SizedBox(height: 4),
               Text(entry.subtitle,
                   style: const TextStyle(
                     fontSize: AppFontSize.small,
