@@ -55,6 +55,8 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
 
   bool _booting = true;
   List<CampusOption> _campusOptions = <CampusOption>[];
+  /// 园区列表拉取失败（不是「没有园区」）：要能区分开，否则老师会以为系统把他锁在某园区
+  bool _campusLoadFailed = false;
   List<String> _feeTypes = <String>[];
   int? _campusId;
   String? _feeType;
@@ -86,21 +88,26 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
 
   Future<void> _bootstrap() async {
     List<CampusOption> campuses = <CampusOption>[];
+    bool campusLoadFailed = false;
     try {
       campuses = await _repo.listCampuses();
     } catch (_) {
-      // 静默降级：园区列表拉不到时仍可用登录态里的 campusId 提交
+      // 拉不到列表时**不能假装成功**：下拉会空，必须让老师知道是加载失败，
+      // 否则他会以为「系统给我定死了园区」。
+      campusLoadFailed = true;
     }
     final List<String> feeTypes = await _repo.paymentFeeTypes();
     final int? myCampus = int.tryParse(AuthStore.instance.campusId ?? '');
     if (!mounted) return;
     setState(() {
       _campusOptions = campuses;
+      _campusLoadFailed = campusLoadFailed;
       _feeTypes = feeTypes;
       _feeType = _feeType ?? (feeTypes.isNotEmpty ? feeTypes.first : null);
-      _campusId = _campusId ??
-          myCampus ??
-          (campuses.isNotEmpty ? campuses.first.id : null);
+      // 归属园区：只预填**老师自己的**园区，绝不拿列表第一个顶替 ——
+      // 那等于系统替他决定了这笔钱算在哪个园区，台账/统计都会跟着错。
+      // 没有登录校区就保持 null，让老师必须自己选。
+      _campusId = _campusId ?? myCampus;
       _booting = false;
     });
     await _loadMine();
@@ -172,7 +179,7 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
 
   Future<void> _submit() async {
     if (_campusId == null) {
-      _toast('未获取到所属园所，请检查网络后重试');
+      _toast('请选择这笔费用归属的园区');
       return;
     }
     if (_feeType == null || _feeType!.isEmpty) {
@@ -275,10 +282,6 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
   }
 
   Widget _buildForm(TextTheme textTheme) {
-    final String campusName = _campusOptions
-        .where((CampusOption c) => c.id == _campusId)
-        .map((CampusOption c) => c.name)
-        .join();
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: <Widget>[
@@ -289,16 +292,36 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 const AppSectionTitle('请款信息'),
-                if (_campusOptions.isEmpty)
-                  InfoRow(
-                    label: '所属园所',
-                    value: campusName.isEmpty ? '（按登录校区提交）' : campusName,
+                // 归属园区：**老师自己选**（跨园区代课 / 临时支援都常见），
+                // 只预填他自己的园区，不拿列表第一个替他决定 —— 否则这笔钱会算错园区。
+                // 列表拉取失败时给明确提示 + 重试，而不是静默退化成只读文本。
+                if (_campusLoadFailed)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            '园区列表加载失败，暂时无法选择归属园区',
+                            style: TextStyle(
+                                fontSize: 12, color: AppPalette.inkMute),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _bootstrap,
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    ),
                   )
                 else
                   DropdownButtonFormField<int>(
                     initialValue: _campusId,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: '所属园所'),
+                    decoration: const InputDecoration(
+                      labelText: '归属园区',
+                      hintText: '请选择这笔费用归属的园区',
+                    ),
                     items: _campusOptions
                         .map((CampusOption c) => DropdownMenuItem<int>(
                               value: c.id,
