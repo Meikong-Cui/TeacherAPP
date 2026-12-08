@@ -7,8 +7,6 @@ import 'package:teacher_app/features/children/children_list_screen.dart';
 import 'package:teacher_app/features/clock_in/presentation/clock_in_screen.dart';
 import 'package:teacher_app/features/home/home_screen.dart';
 import 'package:teacher_app/features/profile/profile_screen.dart';
-import 'package:teacher_app/features/reimbursement/presentation/reimbursement_list_screen.dart';
-import 'package:teacher_app/features/reimbursement/presentation/reimbursement_new_screen.dart';
 import 'package:teacher_app/features/reimbursement/presentation/reimbursement_detail_screen.dart';
 import 'package:teacher_app/features/rehab/presentation/rehab_archive_list_screen.dart';
 import 'package:teacher_app/features/rehab/presentation/rehab_archive_detail_screen.dart';
@@ -24,7 +22,6 @@ import 'package:teacher_app/features/workflow/presentation/approval_screen.dart'
 import 'package:teacher_app/features/workflow/presentation/approval_detail_screen.dart';
 import 'package:teacher_app/features/workflow/workflow_repository.dart';
 import 'package:teacher_app/features/finance_apply/presentation/payment_apply_screen.dart';
-import 'package:teacher_app/features/finance_apply/presentation/invoice_apply_screen.dart';
 import 'package:teacher_app/features/rehab/presentation/autism_items_editor_screen.dart';
 import 'package:teacher_app/features/rehab/presentation/offline_archive_screen.dart';
 import 'package:teacher_app/features/rehab/presentation/offline_subitem_parser.dart';
@@ -177,13 +174,19 @@ final GoRouter appRouter = GoRouter(
     ),
     GoRoute(
       path: '/reimbursement/list',
+      // 三项合一（2026-12-08）：旧的报销列表/新建入口一律重定向到统一页，
+      // 否则老书签/推送深链会进到一个和「费用报销」并存的两套界面。
+      redirect: (BuildContext context, GoRouterState state) =>
+          '/office/payment-apply',
       builder: (BuildContext context, GoRouterState state) =>
-          const ReimbursementListScreen(),
+          const PaymentApplyScreen(),
     ),
     GoRoute(
       path: '/reimbursement/new',
+      redirect: (BuildContext context, GoRouterState state) =>
+          '/office/payment-apply',
       builder: (BuildContext context, GoRouterState state) =>
-          const ReimbursementNewScreen(),
+          const PaymentApplyScreen(),
     ),
     GoRoute(
       path: '/reimbursement/:id',
@@ -409,16 +412,19 @@ final GoRouter appRouter = GoRouter(
         );
       },
     ),
-    // ── 财务请款 / 开票（教师端 ↔ OA 网页共通，后端 oa-fund）──
+    // ── 费用报销（2026-12-08 三项合一：原请款 / 开票 / 报销，后端 oa-fund）──
     GoRoute(
       path: '/office/payment-apply',
       builder: (BuildContext context, GoRouterState state) =>
           const PaymentApplyScreen(),
     ),
     GoRoute(
+      // 开票申请已并入费用报销：旧深链重定向，避免老版本推送进来看到空页
       path: '/office/invoice-apply',
+      redirect: (BuildContext context, GoRouterState state) =>
+          '/office/payment-apply',
       builder: (BuildContext context, GoRouterState state) =>
-          const InvoiceApplyScreen(),
+          const PaymentApplyScreen(),
     ),
     GoRoute(
       path: '/rehab-autism/:id/vb-home',

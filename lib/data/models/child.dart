@@ -109,6 +109,8 @@ class ChildProfile {
   const ChildProfile({
     this.id,
     required this.name,
+    this.code,
+    this.avatar,
     this.childType = 'HEARING',
     this.studentType = 'NEW',
     this.gender = '男',
@@ -135,6 +137,16 @@ class ChildProfile {
 
   final int? id;
   final String name;
+
+  /// 档案编号（残联最终给号，可在 OA 网页修改）。
+  ///
+  /// App 不提供编辑入口，但**必须原样回传**：主档 update 是逐字段覆盖语义，
+  /// 漏传会把编号写空。后端对 code 的 null 做了「保持原值」保护，双保险。
+  final String? code;
+
+  /// 儿童头像（附件相对路径）。App 只显示、不上传（上传在 OA 网页做），
+  /// 但编辑儿童时必须原样回传 —— 否则一次保存就把网页传的头像清空了。
+  final String? avatar;
 
   /// HEARING 听障 / AUTISM 孤独症（后端白名单，其它值会被 400 拒绝）。
   final String childType;
@@ -199,6 +211,8 @@ class ChildProfile {
   factory ChildProfile.fromJson(Map<String, dynamic> j) => ChildProfile(
         id: (j['id'] as num?)?.toInt(),
         name: (j['name'] as String?) ?? '',
+        code: j['code'] as String?,
+        avatar: j['avatar'] as String?,
         childType: (j['childType'] as String?) ?? 'HEARING',
         studentType: (j['studentType'] as String?) ?? 'NEW',
         gender: (j['gender'] as String?) ?? '男',
@@ -232,6 +246,9 @@ class ChildProfile {
     String? s(String v) => v.trim().isEmpty ? null : v.trim();
     return <String, dynamic>{
       'name': name.trim(),
+      // 编号与头像 App 不编辑，但必须原样回传（主档 update 是逐字段覆盖）。
+      'code': s(code ?? ''),
+      'avatar': s(avatar ?? ''),
       'childType': childType,
       'studentType': studentType,
       'gender': gender,

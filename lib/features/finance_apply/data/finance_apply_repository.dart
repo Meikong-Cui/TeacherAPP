@@ -1,10 +1,10 @@
 import 'package:teacher_app/core/api_client.dart';
 import 'package:teacher_app/core/constants.dart';
 
-/// 请款申请单（对应「请款单(2).docx」）。
+/// 费用报销单（原请款单，2026-12-08 三项合一时加金额与明细）。
 ///
-/// **刻意不含金额字段** —— 金额在 [attachments] 的凭证图片里，
-/// 审批人看图为唯一依据；因此凭证必填，列表与统计也只按单数/类型/园所归集。
+/// [amount] 为明细汇总（后端计算）。历史请款单没有金额 —— 为 null 时列表显示「—」，
+/// 不要当 0 处理（0 会被误读成「这单没花钱」）。
 class FinancePaymentApply {
   const FinancePaymentApply({
     required this.id,
@@ -15,6 +15,9 @@ class FinancePaymentApply {
     this.applyDate,
     this.feeType,
     this.purpose,
+    this.amount,
+    this.source,
+    this.items = const <FinancePaymentApplyItem>[],
     this.attachments = const <String>[],
     this.attachmentCount = 0,
     this.status = 1,
@@ -34,6 +37,16 @@ class FinancePaymentApply {
   final String? applyDate;
   final String? feeType;
   final String? purpose;
+
+  /// 报销合计金额（历史请款单为 null）
+  final double? amount;
+
+  /// 来源：EXPENSE 新单 / PAYMENT 历史请款 / REIMBURSE 历史报销 / INVOICE 历史开票
+  final String? source;
+
+  /// 费用明细（历史开票单为空）
+  final List<FinancePaymentApplyItem> items;
+
   final List<String> attachments;
   final int attachmentCount;
   final int status;
@@ -54,6 +67,12 @@ class FinancePaymentApply {
         applyDate: j['applyDate']?.toString(),
         feeType: j['feeType'] as String?,
         purpose: j['purpose'] as String?,
+        amount: (j['amount'] as num?)?.toDouble(),
+        source: j['source'] as String?,
+        items: (j['items'] as List<dynamic>? ?? <dynamic>[])
+            .whereType<Map<String, dynamic>>()
+            .map(FinancePaymentApplyItem.fromJson)
+            .toList(),
         attachments: _stringList(j['attachments']),
         attachmentCount:
             (j['attachmentCount'] as num?)?.toInt() ?? _stringList(j['attachments']).length,
@@ -69,6 +88,36 @@ class FinancePaymentApply {
   String get statusLabel => financeStatusLabel(status);
   bool get paid => payStatus == 1;
   bool get pending => status == 1;
+
+  /// 历史单（无金额）标记：详情要提示「金额见凭证」，统计口径也不同。
+  bool get legacyNoAmount =>
+      (source != null && source != 'EXPENSE') && amount == null;
+}
+
+/// 费用明细的一行（项目名称 + 金额 + 备注）。
+class FinancePaymentApplyItem {
+  const FinancePaymentApplyItem({
+    required this.name,
+    required this.amount,
+    this.remark,
+  });
+
+  final String name;
+  final double amount;
+  final String? remark;
+
+  factory FinancePaymentApplyItem.fromJson(Map<String, dynamic> j) =>
+      FinancePaymentApplyItem(
+        name: (j['name'] as String?) ?? '',
+        amount: (j['amount'] as num?)?.toDouble() ?? 0,
+        remark: j['remark'] as String?,
+      );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'name': name,
+        'amount': amount,
+        if (remark != null && remark!.trim().isNotEmpty) 'remark': remark!.trim(),
+      };
 }
 
 /// 开票审批单（对应「申请开票的模板.docx」）。

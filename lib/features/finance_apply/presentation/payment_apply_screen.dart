@@ -7,18 +7,38 @@ import 'package:teacher_app/features/finance_apply/data/finance_apply_repository
 import 'package:teacher_app/shared/attachment_gallery.dart';
 import 'package:teacher_app/shared/ui.dart';
 
-/// 请款申请与管理（教师端）。
+/// 请款申请与管理（教师端）→ 2026-12-08 起为「费用报销」（三项合一）。
 ///
-/// 两个 Tab：**我要申请** / **我的请款**。
-/// 审批链：申请人 → 财务审批 → 园长审批 → 出纳付款（后端 oa-workflow 驱动）。
+/// 两个 Tab：**我要申请** / **我的费用报销**。
+/// 审批链：申请人 → 财务审批 → 园长审批 → 财务付款登记（后端 oa-workflow 驱动）。
 ///
-/// 注意：请款单**没有金额字段** —— 金额在「购买凭证 / 支付记录」图片里，
-/// 所以凭证是必填项，少了它审批人根本没法判断金额。
+/// 金额口径：**多行明细由后端求和**（前端只做预览）。凭证仍必填 ——
+/// 审批人要靠它核对金额是否属实。
 class PaymentApplyScreen extends StatefulWidget {
   const PaymentApplyScreen({super.key});
 
   @override
   State<PaymentApplyScreen> createState() => _PaymentApplyScreenState();
+}
+
+/// 一笔费用明细的输入控制器组。
+class _DraftItem {
+  _DraftItem()
+      : name = TextEditingController(),
+        amount = TextEditingController(),
+        remark = TextEditingController();
+
+  final TextEditingController name;
+  final TextEditingController amount;
+  final TextEditingController remark;
+
+  double get amountValue => double.tryParse(amount.text.trim()) ?? 0;
+
+  void dispose() {
+    name.dispose();
+    amount.dispose();
+    remark.dispose();
+  }
 }
 
 class _PaymentApplyScreenState extends State<PaymentApplyScreen>
@@ -29,6 +49,9 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
 
   final TextEditingController _purposeController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
+
+  /// 费用明细（至少一行；删除到只剩一行时禁止再删）
+  final List<_DraftItem> _items = <_DraftItem>[_DraftItem()];
 
   bool _booting = true;
   List<CampusOption> _campusOptions = <CampusOption>[];
@@ -55,6 +78,9 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
     _tab.dispose();
     _purposeController.dispose();
     _phoneController.dispose();
+    for (final _DraftItem it in _items) {
+      it.dispose();
+    }
     super.dispose();
   }
 
@@ -155,11 +181,32 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
     }
     final String purpose = _purposeController.text.trim();
     if (purpose.isEmpty) {
-      _toast('请填写请款用途详细说明');
+      _toast('请填写报销用途详细说明');
+      return;
+    }
+    // 明细：每笔必须有名称与 > 0 的金额（后端还会再校验一次，这里是为了即时反馈）
+    final List<Map<String, dynamic>> items = <Map<String, dynamic>>[];
+    double total = 0;
+    for (final _DraftItem it in _items) {
+      final String name = it.name.text.trim();
+      final double amount = it.amountValue;
+      if (name.isEmpty || amount <= 0) {
+        _toast('请填写每一笔费用的名称与金额（金额须大于 0）');
+        return;
+      }
+      items.add(<String, dynamic>{
+        'name': name,
+        'amount': amount,
+        if (it.remark.text.trim().isNotEmpty) 'remark': it.remark.text.trim(),
+      });
+      total += amount;
+    }
+    if (items.isEmpty) {
+      _toast('请至少填写一笔费用明细');
       return;
     }
     if (_attachments.isEmpty) {
-      _toast('请上传购买凭证 / 支付记录（金额在凭证里，必填）');
+      _toast('请上传购买凭证 / 支付记录（至少 1 张）');
       return;
     }
 
@@ -172,11 +219,18 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
         'feeType': _feeType,
         'purpose': purpose,
         'attachments': _attachments,
+        'items': items,
       });
       if (!mounted) return;
-      _toast('已提交，等待财务审批 → 园长审批');
+      _toast('已提交 ¥${total.toStringAsFixed(2)}，等待财务审批 → 园长审批');
       _purposeController.clear();
+      for (final _DraftItem it in _items) {
+        it.dispose();
+      }
       setState(() {
+        _items
+          ..clear()
+          ..add(_DraftItem());
         _attachments.clear();
         _submitting = false;
       });
@@ -213,32 +267,10 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                 _buildMine(textTheme),
               ],
             ),
-      // 提交按钮钉在底部：表单较长，不能在末尾还要滚到底才找得到
-      bottomNavigationBar: AnimatedBuilder(
-        animation: _tab,
-        builder: (BuildContext ctx, Widget? _) => _tab.index != 0
-            ? const SizedBox.shrink()
-            : SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: FilledButton(
-                      onPressed: _submitting ? null : _submit,
-                      child: _submitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('提交申请'),
-                    ),
-                  ),
-                ),
-              ),
-      ),
+      // 提交按钮**不放** bottomNavigationBar：Flutter 键盘弹起时 body 会
+      // resize（可滚动到内容），但 bottomNavigationBar 不避让 viewInsets ——
+      // 按钮会整条被键盘盖住，表单怎么滚都够不到，用户只能退出键盘重来。
+      // 按钮统一放在 _buildForm 的滚动区末尾，与报销 / 请假 / 补卡页同一范式。
     );
   }
 
@@ -310,10 +342,36 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                   controller: _purposeController,
                   maxLines: 4,
                   decoration: const InputDecoration(
-                    labelText: '请款用途详细说明',
+                    labelText: '报销用途详细说明',
                     hintText: '如：购买感统训练垫 2 张（规格 1.2m×2m）',
                     alignLabelWithHint: true,
                   ),
+                ),
+                const SizedBox(height: 16),
+                AppSectionTitle(
+                  '费用明细（合计自动计算）',
+                  action: TextButton.icon(
+                    onPressed: () => setState(() => _items.add(_DraftItem())),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('加一笔'),
+                  ),
+                ),
+                ..._items.asMap().entries.map((MapEntry<int, _DraftItem> e) =>
+                    _buildItemRow(e.key, e.value)),
+                const Divider(height: 18),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    const Text('合计',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    Text(
+                      '¥${_itemsTotal.toStringAsFixed(2)}',
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: AppPalette.brand,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -333,7 +391,7 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                           ?.copyWith(color: AppPalette.inkMute)),
                 ),
                 Text(
-                  '请款单不设金额字段，金额以凭证图片为准 —— 审批人只能靠这张图核对，请拍清楚。',
+                  '必填：审批人要靠凭证核对明细金额是否属实，请把票据拍清楚。',
                   style: textTheme.bodySmall
                       ?.copyWith(color: AppPalette.inkMute),
                 ),
@@ -391,8 +449,80 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
           '提交后将依次进入「财务审批 → 园长审批」，通过后由出纳付款。',
           style: textTheme.bodySmall,
         ),
-        const SizedBox(height: 80),
+        const SizedBox(height: 12),
+        // 按钮在滚动区末尾：键盘弹起时列表可滚动到它（放在 bottomNavigationBar
+        // 会被键盘盖死，见 build() 里的注释）。
+        SafeArea(
+          top: false,
+          child: SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: FilledButton(
+              onPressed: _submitting ? null : _submit,
+              child: _submitting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('提交申请'),
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
       ],
+    );
+  }
+
+  double get _itemsTotal =>
+      _items.fold<double>(0, (double s, _DraftItem it) => s + it.amountValue);
+
+  /// 明细输入行：名称 + 金额（+ 删除）。备注放网页端填，手机上不挤第三列。
+  Widget _buildItemRow(int index, _DraftItem item) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            flex: 5,
+            child: TextFormField(
+              controller: item.name,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: '费用项',
+                hintText: '如：感统训练垫 2 张',
+                isDense: true,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 3,
+            child: TextFormField(
+              controller: item.amount,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: '金额',
+                prefixText: '¥ ',
+                isDense: true,
+              ),
+              // 输入即刷新合计（否则用户要等失焦才看到总数变化）
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          IconButton(
+            onPressed: _items.length <= 1
+                ? null
+                : () {
+                    item.dispose();
+                    setState(() => _items.removeAt(index));
+                  },
+            icon: const Icon(Icons.remove_circle_outline),
+            tooltip: '删除这一笔',
+          ),
+        ],
+      ),
     );
   }
 
@@ -438,7 +568,7 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        it.feeType ?? '请款单',
+                        it.feeType ?? '费用报销',
                         style: textTheme.bodyMedium
                             ?.copyWith(fontWeight: FontWeight.bold),
                       ),
@@ -450,6 +580,16 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                         child: StatusChip('已付款'),
                       ),
                   ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  it.amount == null
+                      ? '金额见凭证（历史单）'
+                      : '¥${it.amount!.toStringAsFixed(2)}',
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: AppPalette.brand,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -494,7 +634,7 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      '请款单 ${it.applyNo ?? ''}',
+                      '费用报销单 ${it.applyNo ?? ''}',
                       style: textTheme.titleMedium
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
@@ -503,6 +643,12 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                 ],
               ),
               const SizedBox(height: 8),
+              InfoRow(
+                label: '报销金额',
+                value: it.amount == null
+                    ? '—（历史单无金额，见凭证）'
+                    : '¥${it.amount!.toStringAsFixed(2)}',
+              ),
               InfoRow(label: '费用类型', value: it.feeType ?? '—'),
               InfoRow(label: '所属园所', value: it.campusName ?? '—'),
               InfoRow(label: '申请人', value: it.applicantName ?? '—'),
@@ -515,11 +661,41 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                   it.approveComment!.isNotEmpty)
                 InfoRow(label: '审批意见', value: it.approveComment!),
               const Divider(height: 24),
-              Text('请款用途',
+              Text('报销用途',
                   style: textTheme.bodyMedium
                       ?.copyWith(fontWeight: FontWeight.w700)),
               const SizedBox(height: 4),
               Text(it.purpose ?? '—', style: textTheme.bodyMedium),
+              if (it.items.isNotEmpty) ...<Widget>[
+                const Divider(height: 24),
+                Text('费用明细',
+                    style: textTheme.bodyMedium
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                ...it.items.map((FinancePaymentApplyItem x) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(x.name, style: textTheme.bodyMedium),
+                                if (x.remark != null && x.remark!.isNotEmpty)
+                                  Text(x.remark!,
+                                      style: textTheme.bodySmall?.copyWith(
+                                          color: AppPalette.inkMute)),
+                              ],
+                            ),
+                          ),
+                          Text('¥${x.amount.toStringAsFixed(2)}',
+                              style: textTheme.bodyMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    )),
+              ],
               const Divider(height: 24),
               AttachmentGallery(urls: it.attachments, label: '购买凭证'),
             ],

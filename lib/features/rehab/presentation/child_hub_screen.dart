@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:teacher_app/data/models/autism_archive.dart';
 import 'package:teacher_app/data/models/rehab.dart';
 import 'package:teacher_app/features/rehab/presentation/widgets/child_timeline.dart';
+import 'package:teacher_app/features/rehab/presentation/widgets/export_pdf_button.dart';
 import 'package:teacher_app/features/rehab/provider/autism_provider.dart';
 import 'package:teacher_app/features/rehab/provider/rehab_provider.dart';
 import 'package:teacher_app/shared/ui.dart';
@@ -89,6 +90,20 @@ class ChildHubScreen extends ConsumerWidget {
             icon: const Icon(Icons.folder_open_outlined),
             tooltip: '档案总览与整档导出',
             onPressed: () => context.push('/rehab/$archiveId'),
+          ),
+          // 导出儿童基本信息表（A4 单页）：与网页「导出档案」同一份后端 PDF，
+          // 含头像 / 家长 / 区县残联意见 / 签字盖章位，打印后可交给残联归档。
+          // childId 为空时置灰 —— 没有主档 id 取不到这张表，不能给一个点了必报错的按钮。
+          ExportPdfButton(
+            iconOnly: true,
+            icon: Icons.badge_outlined,
+            tooltip: '导出档案（A4 基本信息表）',
+            filename: '儿童档案-'
+                '${archive.childName.isEmpty ? archive.archiveNo : archive.childName}.pdf',
+            enabled: archive.childId != null,
+            fetchBytes: () => ref
+                .read(rehabRepositoryProvider)
+                .exportChildProfilePdf(archive.childId!),
           ),
           IconButton(
             icon: const Icon(Icons.edit_outlined),

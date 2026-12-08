@@ -952,6 +952,14 @@ class RehabRepository {
   // ══════════════════════════════════════════════════════════════════
 
   /// 整档（首次 + 持续 + 听能 + 计划）合订本。
+  /// 儿童档案「基本信息表」PDF（A4 单页，含头像 / 家长 / 区县残联意见）。
+  ///
+  /// 与 OA 网页「导出档案」用**同一个后端接口**（`/api/children/{id}/profile-pdf`）——
+  /// 不要在 App 端另画一套版面：字段一增减，两端就会慢慢对不上，
+  /// 而归档件是拿去盖章的，版本不一致比不导出更糟。
+  Future<Uint8List> exportChildProfilePdf(int childId) =>
+      apiClient.getBytes('${AppConstants.childPath}/$childId/profile-pdf');
+
   Future<Uint8List> exportHearingArchivePdf(String archiveId) =>
       apiClient.getBytes(
           '${AppConstants.rehabPath}/hearing/export/$archiveId?format=pdf');

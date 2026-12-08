@@ -43,31 +43,15 @@ class OfficeScreen extends StatelessWidget {
         route: '/supplement',
         gradient: AppGradients.amber,
       ),
+      // 费用报销（2026-12-08 三项合一）：原「财务报销 / 请款申请 / 开票申请」三个入口
+      // 已合并为这一个 —— 老板/财务确认三者是同一件事（同一张表、同一条审批链）。
+      // 页面 = PaymentApplyScreen（我要申请 / 我的费用报销），表单含多行金额明细。
       const _OfficeEntry(
         icon: Icons.receipt_long_outlined,
-        label: '财务报销',
-        subtitle: '提交审批',
-        route: '/reimbursement/list',
-        gradient: AppGradients.amber,
-      ),
-      // 请款申请（采购 / 经费类支出）：审批链 申请人 → 财务 → 园长 → 出纳付款。
-      // 请款单**没有金额字段**，金额在购买凭证图片里，所以凭证是必填项。
-      const _OfficeEntry(
-        icon: Icons.request_quote_outlined,
-        label: '请款申请',
-        subtitle: '采购 / 经费',
+        label: '费用报销',
+        subtitle: '填明细提交，财务 → 园长审批',
         route: '/office/payment-apply',
-        gradient: AppGradients.sky,
-      ),
-      // 开票申请：审批通过后由会计登记发票号与开票日期。
-      // 与网页端一致，仅财务 / 园长 / 管理员可见（开票是财务侧动作）。
-      const _OfficeEntry(
-        icon: Icons.receipt_outlined,
-        label: '开票申请',
-        subtitle: '提交审批',
-        route: '/office/invoice-apply',
-        gradient: AppGradients.purple,
-        roles: <String>['FINANCE', 'PRINCIPAL', 'ADMIN'],
+        gradient: AppGradients.amber,
       ),
       const _OfficeEntry(
         icon: Icons.notifications_outlined,
