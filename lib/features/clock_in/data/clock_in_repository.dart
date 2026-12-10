@@ -299,6 +299,10 @@ class ClockInRepository {
       if (record.campusId != null) 'campusId': record.campusId!,
       'lat': record.latitude,
       'lng': record.longitude,
+      // 拿不到设备标识时不带上这个 key：后端会跳过同设备拦截，
+      // 但不能让打卡因为安全存储不可用而失败。
+      if (record.deviceId != null && record.deviceId!.isNotEmpty)
+        'deviceId': record.deviceId!,
     };
 
     try {
@@ -309,7 +313,13 @@ class ClockInRepository {
       return ClockSubmitResult.fromJson(
           record.type, Map<String, dynamic>.from(data));
     } on ApiException catch (e) {
-      // 透传后端业务错误，便于签到页给出明确提示。
+      // 409 = 后端风控判定本次打卡无效（同设备当天已有上班卡）。
+      // 必须单独成类：一是不能显示成"同步失败"让人以为重试就能成功，
+      // 二是打卡页要弹明确的「打卡无效」对话框，而不是普通错误区块。
+      if (e.statusCode == 409) {
+        throw ClockInRejectedException(e.message);
+      }
+      // 透传其他后端业务错误，便于签到页给出明确提示。
       throw ClockInException('打卡记录同步失败：${e.message}');
     } on ClockInException {
       rethrow;
@@ -331,6 +341,14 @@ class ClockInException implements Exception {
   final String message;
   @override
   String toString() => message;
+}
+
+/// 后端判定本次打卡无效（HTTP 409）。
+///
+/// 继承 [ClockInException] 以便上层已有的兜底捕获仍能兜住，
+/// 但**不能**按普通同步失败处理：这条记录在本地必须回滚、且要弹明确弹窗。
+class ClockInRejectedException extends ClockInException {
+  const ClockInRejectedException(super.message);
 }
 
 /// 一次定位结果。

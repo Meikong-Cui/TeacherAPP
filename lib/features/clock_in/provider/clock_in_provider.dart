@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:teacher_app/core/auth_store.dart';
 import 'package:teacher_app/core/constants.dart';
+import 'package:teacher_app/core/device_id_service.dart';
 import 'package:teacher_app/data/models/campus.dart';
 import 'package:teacher_app/data/models/clock_record.dart';
 import 'package:teacher_app/features/clock_in/data/clock_in_repository.dart';
@@ -29,6 +30,7 @@ class ClockInState {
     this.locating = false,
     this.syncing = false,
     this.error,
+    this.rejection,
     this.notice,
     this.campusSourceNote,
     this.currentLatitude,
@@ -73,6 +75,12 @@ class ClockInState {
 
   /// 阻断性失败（超出围栏、定位不可用等），红色区块展示。
   final String? error;
+
+  /// 后端风控判定"本次打卡无效"的原因（HTTP 409）。
+  ///
+  /// 与 [error] 分开：这条是**一次性弹窗**，不能留在页面红色区块里反复出现，
+  /// 更不能和"网络失败、可重试"混为一谈（重试永远不会成功）。
+  final String? rejection;
 
   /// 非阻断性提示（定位降级、后台同步失败但已本地留存等），橙色区块展示。
   final String? notice;
@@ -153,6 +161,9 @@ class ClockInState {
     bool? locating,
     bool? syncing,
     String? error,
+    String? rejection,
+    /// true → [rejection] 按传入值整体生效（含置空）；同 resetCampusMeta 的用法。
+    bool resetRejection = false,
     String? notice,
     String? campusSourceNote,
     double? currentLatitude,
@@ -179,6 +190,7 @@ class ClockInState {
         locating: locating ?? this.locating,
         syncing: syncing ?? this.syncing,
         error: error,
+        rejection: resetRejection ? rejection : (rejection ?? this.rejection),
         notice: notice,
         campusSourceNote: resetCampusMeta
             ? campusSourceNote
@@ -361,7 +373,12 @@ class ClockInNotifier extends StateNotifier<ClockInState> {
       return null;
     }
 
-    state = state.copyWith(loading: true, error: null, notice: null);
+    state = state.copyWith(
+      loading: true,
+      error: null,
+      notice: null,
+      resetRejection: true, // 上一次「打卡无效」弹窗已消费，不能残留到这一次
+    );
     try {
       final LocationFix fix = await _repository.acquireLocation();
       if (!mounted) return null;
@@ -396,6 +413,10 @@ class ClockInNotifier extends StateNotifier<ClockInState> {
       // 打卡时刻取「后台校准后的时间」：手机系统时间被改过时，用它才能保证
       // 后台的迟到/早退判定与老师看到的时刻是同一个瞬间。
       final DateTime clockedAt = state.now;
+      // 设备标识拿不到时留空：照常打卡，后端跳过风控。
+      // 不能因为安全存储异常就把老师挡在打卡门外。
+      final String? deviceId =
+          await DeviceIdService.instance.getOrCreateDeviceId();
       final ClockRecord record = ClockRecord(
         type: type,
         time: clockedAt,
@@ -408,6 +429,7 @@ class ClockInNotifier extends StateNotifier<ClockInState> {
         synced: false,
         degradedLocation: fix.degraded,
         id: DateTime.now().microsecondsSinceEpoch.toString(),
+        deviceId: deviceId,
       );
 
       // 先本地留存：即使后面同步失败，这次打卡也不会丢失。
@@ -429,6 +451,8 @@ class ClockInNotifier extends StateNotifier<ClockInState> {
         unawaited(loadAttendance());
         return result;
       }
+      // 被后端风控拒绝：记录已经回滚，绝不能弹「待同步」的成功卡片。
+      if (state.rejection != null) return null;
       // 后台没同步成功也不能让老师以为打卡失败：本地已留存，卡片照弹（标注待同步）。
       return ClockSubmitResult(type: type, time: clockedAt, synced: false);
     } on ClockInException catch (e) {
@@ -470,6 +494,20 @@ class ClockInNotifier extends StateNotifier<ClockInState> {
         lastResult: result,
       );
       return result;
+    } on ClockInRejectedException catch (e) {
+      if (!mounted) return null;
+      // 关键：必须从 records 移除，否则 hasCheckedIn 仍为 true、按钮错变「下班打卡」；
+      // 员工接着打 OUT 虽能通过，但后端没有 IN，会留下"只有下班卡"的畸形考勤。
+      _removeRecord(record);
+      await _persistPending();
+      if (!mounted) return null;
+      state = state.copyWith(
+        syncing: false,
+        error: null,
+        notice: null,
+        rejection: e.message,
+      );
+      return null;
     } on ClockInException catch (e) {
       if (!mounted) return null;
       _replaceRecord(record.copyWith(synced: false));
@@ -501,6 +539,20 @@ class ClockInNotifier extends StateNotifier<ClockInState> {
         .toList();
     state = state.copyWith(records: next);
   }
+
+  /// 从本地列表彻底删除一条记录（后端判定打卡无效时用）。
+  ///
+  /// doClockIn 创建的记录一定有 id；这里按 id 匹配，避免误删同时刻的其他打卡。
+  void _removeRecord(ClockRecord record) {
+    state = state.copyWith(
+      records: state.records
+          .where((ClockRecord r) => r.id != record.id)
+          .toList(),
+    );
+  }
+
+  /// 打卡页弹完「打卡无效」对话框后调用，避免重复弹窗。
+  void clearRejection() => state = state.copyWith(resetRejection: true);
 
   /// 把「未同步」的记录落盘，App 重启后仍可重发。
   Future<void> _persistPending() async {

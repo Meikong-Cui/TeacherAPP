@@ -25,6 +25,7 @@ class ClockRecord {
     this.synced = false,
     this.degradedLocation = false,
     this.id,
+    this.deviceId,
   });
 
   final ClockType type;
@@ -48,6 +49,12 @@ class ClockRecord {
   /// 本地唯一 id（用于待同步队列重试定位该条记录）。
   final String? id;
 
+  /// 打卡设备标识（随机 UUID，见 DeviceIdService）。
+  ///
+  /// 必须随离线队列一起持久化：离线打的上班卡在联网补传时，
+  /// 后端要靠这个 deviceId 判断"这台设备今天是否已经打过上班卡"。
+  final String? deviceId;
+
   ClockRecord copyWith({
     ClockType? type,
     DateTime? time,
@@ -60,6 +67,7 @@ class ClockRecord {
     bool? synced,
     bool? degradedLocation,
     String? id,
+    String? deviceId,
   }) =>
       ClockRecord(
         type: type ?? this.type,
@@ -73,6 +81,7 @@ class ClockRecord {
         synced: synced ?? this.synced,
         degradedLocation: degradedLocation ?? this.degradedLocation,
         id: id ?? this.id,
+        deviceId: deviceId ?? this.deviceId,
       );
 
   String get distanceText =>
@@ -92,6 +101,7 @@ class ClockRecord {
         'synced': synced,
         'degradedLocation': degradedLocation,
         if (id != null) 'id': id,
+        if (deviceId != null) 'deviceId': deviceId,
       };
 
   /// 从本地待同步队列反序列化。解析失败返回 null，避免一条坏数据卡死整个队列。
@@ -118,6 +128,7 @@ class ClockRecord {
       synced: json['synced'] == true,
       degradedLocation: json['degradedLocation'] == true,
       id: json['id']?.toString(),
+      deviceId: json['deviceId']?.toString(),
     );
   }
 }

@@ -464,6 +464,13 @@ class _ClockInScreenState extends ConsumerState<ClockInScreen> {
 
     final ClockSubmitResult? result =
         await ref.read(clockInProvider.notifier).doClockIn(type);
+    // 后端风控拒绝：明确弹「打卡无效」，不复用红色错误区块，也不能显示成网络失败。
+    final String? rejection = ref.read(clockInProvider).rejection;
+    if (rejection != null) {
+      ref.read(clockInProvider.notifier).clearRejection();
+      if (mounted) await _showRejected(rejection);
+      return;
+    }
     // 失败原因（越界 / 定位不可用 / 无校区）已由页面红色区块给出，这里不重复弹窗。
     if (result == null || !mounted) return;
     await _showEncouragement(result);
@@ -521,6 +528,29 @@ class _ClockInScreenState extends ConsumerState<ClockInScreen> {
       ),
     );
     return ok ?? false;
+  }
+
+  /// 后端判定本次打卡无效（同设备当天已有上班卡）：明确弹窗告知员工。
+  ///
+  /// 不复用页面顶部红色区块 —— 那是"打卡未生效、可重试"的语义，
+  /// 而风控拒绝后重试永远不会成功，必须一次性弹窗讲清楚。
+  Future<void> _showRejected(String message) async {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (BuildContext ctx) => AlertDialog(
+        icon: Icon(Icons.block, color: colors.error, size: 32),
+        title: const Text('打卡无效'),
+        content: Text(message),
+        actions: <Widget>[
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('我知道了'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 需求⑤：每次打卡成功后弹「鼓励认真工作」卡片，3 秒自动关闭（也可点任意处关掉）。
