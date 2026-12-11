@@ -3,6 +3,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:teacher_app/app/design_tokens.dart';
 import 'package:teacher_app/core/api_client.dart';
 import 'package:teacher_app/core/auth_store.dart';
+import 'package:teacher_app/features/finance_apply/data/fee_categories.dart';
 import 'package:teacher_app/features/finance_apply/data/finance_apply_repository.dart';
 import 'package:teacher_app/shared/attachment_gallery.dart';
 import 'package:teacher_app/shared/ui.dart';
@@ -15,7 +16,10 @@ import 'package:teacher_app/shared/ui.dart';
 /// 金额口径：**多行明细由后端求和**（前端只做预览）。凭证仍必填 ——
 /// 审批人要靠它核对金额是否属实。
 class PaymentApplyScreen extends StatefulWidget {
-  const PaymentApplyScreen({super.key});
+  const PaymentApplyScreen({super.key, this.repository});
+
+  /// 可注入数据层：默认走真实接口；单测/截图可传入假仓库，避免依赖网络。
+  final FinanceApplyRepository? repository;
 
   @override
   State<PaymentApplyScreen> createState() => _PaymentApplyScreenState();
@@ -44,7 +48,8 @@ class _DraftItem {
 class _PaymentApplyScreenState extends State<PaymentApplyScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tab = TabController(length: 2, vsync: this);
-  final FinanceApplyRepository _repo = const FinanceApplyRepository();
+  late final FinanceApplyRepository _repo =
+      widget.repository ?? const FinanceApplyRepository();
   final ImagePicker _picker = ImagePicker();
 
   final TextEditingController _purposeController = TextEditingController();
@@ -57,9 +62,19 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
   List<CampusOption> _campusOptions = <CampusOption>[];
   /// 园区列表拉取失败（不是「没有园区」）：要能区分开，否则老师会以为系统把他锁在某园区
   bool _campusLoadFailed = false;
-  List<String> _feeTypes = <String>[];
   int? _campusId;
-  String? _feeType;
+  /// 两级费用分类：先选大分类，再选小分类；都不默认替老师选。
+  String? _feeCategory;
+  String? _feeSubType;
+
+  /// 当前大分类下的小分类；未知大分类（例如历史脏数据）返回空列表而不是抛错。
+  List<String> get _currentSubTypes {
+    if (_feeCategory == null) return const <String>[];
+    for (final FeeCategory c in kPaymentFeeCategories) {
+      if (c.name == _feeCategory) return c.items;
+    }
+    return const <String>[];
+  }
   DateTime _applyDate = DateTime.now();
   final List<String> _attachments = <String>[];
   bool _uploading = false;
@@ -96,14 +111,11 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
       // 否则他会以为「系统给我定死了园区」。
       campusLoadFailed = true;
     }
-    final List<String> feeTypes = await _repo.paymentFeeTypes();
     final int? myCampus = int.tryParse(AuthStore.instance.campusId ?? '');
     if (!mounted) return;
     setState(() {
       _campusOptions = campuses;
       _campusLoadFailed = campusLoadFailed;
-      _feeTypes = feeTypes;
-      _feeType = _feeType ?? (feeTypes.isNotEmpty ? feeTypes.first : null);
       // 归属园区：只预填**老师自己的**园区，绝不拿列表第一个顶替 ——
       // 那等于系统替他决定了这笔钱算在哪个园区，台账/统计都会跟着错。
       // 没有登录校区就保持 null，让老师必须自己选。
@@ -182,8 +194,12 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
       _toast('请选择这笔费用归属的园区');
       return;
     }
-    if (_feeType == null || _feeType!.isEmpty) {
-      _toast('请选择费用类型');
+    if (_feeCategory == null || _feeCategory!.isEmpty) {
+      _toast('请选择费用大分类');
+      return;
+    }
+    if (_feeSubType == null || _feeSubType!.isEmpty) {
+      _toast('请选择费用小分类');
       return;
     }
     final String purpose = _purposeController.text.trim();
@@ -223,7 +239,7 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
         'campusId': _campusId,
         'applyDate': _fmtDate(_applyDate),
         'contactPhone': _phoneController.text.trim(),
-        'feeType': _feeType,
+        'feeType': joinFeeType(_feeCategory, _feeSubType),
         'purpose': purpose,
         'attachments': _attachments,
         'items': items,
@@ -332,16 +348,44 @@ class _PaymentApplyScreenState extends State<PaymentApplyScreen>
                   ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  initialValue: _feeType,
+                  initialValue: _feeCategory,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: '费用类型'),
-                  items: _feeTypes
-                      .map((String t) => DropdownMenuItem<String>(
-                            value: t,
-                            child: Text(t),
+                  decoration: const InputDecoration(
+                    labelText: '费用大分类',
+                    hintText: '请先选择大分类',
+                  ),
+                  items: kPaymentFeeCategories
+                      .map((FeeCategory c) => DropdownMenuItem<String>(
+                            value: c.name,
+                            child: Text(c.name),
                           ))
                       .toList(),
-                  onChanged: (String? v) => setState(() => _feeType = v),
+                  onChanged: (String? v) => setState(() {
+                    _feeCategory = v;
+                    // 换大分类后原小分类已不属于它，必须重选，避免拼出错误组合
+                    _feeSubType = null;
+                  }),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  // 换大分类时必须强制重建：DropdownButtonFormField 的 initialValue
+                  // 只在挂载时生效，靠 setState 改它不会清掉旧的小分类显示。
+                  key: ValueKey<String?>(_feeCategory),
+                  initialValue: _feeSubType,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: '费用小分类',
+                    hintText: _feeCategory == null ? '请先选择大分类' : '请选择费用小分类',
+                  ),
+                  items: _currentSubTypes
+                      .map((String s) => DropdownMenuItem<String>(
+                            value: s,
+                            child: Text(s),
+                          ))
+                      .toList(),
+                  onChanged: _feeCategory == null
+                      ? null
+                      : (String? v) => setState(() => _feeSubType = v),
                 ),
                 const SizedBox(height: 12),
                 InkWell(
